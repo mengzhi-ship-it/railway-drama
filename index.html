@@ -116,6 +116,27 @@
     .btn:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 16px 38px rgba(91, 140, 255, 0.45); }
     .btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
 
+    .actions { display: flex; gap: 12px; margin-top: 12px; }
+    .actions .btn { flex: 1; }
+
+    .upload-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(9, 14, 28, 0.75);
+      border: 1px solid var(--border);
+      box-shadow: none;
+      color: #bcd0ff;
+      font-weight: 500;
+    }
+
+    .upload-btn:hover:not(.loading-state) {
+      border-color: rgba(91, 140, 255, 0.6);
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+    }
+
+    .upload-btn.loading-state { opacity: 0.6; pointer-events: none; }
+
     .loading { display: none; margin-top: 26px; text-align: center; }
     .loading.active { display: block; }
 
@@ -240,6 +261,7 @@
       h1 { font-size: 24px; }
       .input { font-size: 16px; padding: 16px 18px; }
       .btn { font-size: 16px; padding: 16px; }
+      .actions { flex-direction: column; }
     }
   </style>
 </head>
@@ -260,7 +282,13 @@
           autocomplete="off"
           maxlength="50"
         />
-        <button id="submit-btn" class="btn" type="submit">生成漫剧</button>
+        <div class="actions">
+          <button id="submit-btn" class="btn" type="submit">生成漫剧</button>
+          <label id="upload-btn" class="btn upload-btn" for="image-input">
+            <span id="upload-text">📷 上传图片识图</span>
+            <input id="image-input" type="file" accept="image/*" hidden />
+          </label>
+        </div>
       </form>
 
       <div id="loading" class="loading">
@@ -286,21 +314,29 @@
     const input = document.getElementById('keyword');
     const btn = document.getElementById('submit-btn');
     const loading = document.getElementById('loading');
+    const loadingText = document.querySelector('.loading-text');
     const progressBar = document.getElementById('progress-bar');
     const errorBox = document.getElementById('error');
     const resultBox = document.getElementById('result');
     const resultBody = document.getElementById('result-body');
     const resultSummary = document.getElementById('result-summary');
+    const uploadBtn = document.getElementById('upload-btn');
+    const uploadText = document.getElementById('upload-text');
+    const imageInput = document.getElementById('image-input');
+
+    const DEFAULT_LOADING_TEXT = '正在生成中，大约需要 3-5 分钟...';
 
     let progressTimer = null;
     let progress = 0;
 
-    function startLoading() {
+    function startLoading(message = DEFAULT_LOADING_TEXT) {
       errorBox.classList.remove('active');
       resultBox.classList.remove('active');
       resultBody.innerHTML = '';
       btn.disabled = true;
       input.disabled = true;
+      imageInput.disabled = true;
+      loadingText.textContent = message;
       loading.classList.add('active');
 
       progress = 0;
@@ -321,6 +357,7 @@
       }, 400);
       btn.disabled = false;
       input.disabled = false;
+      imageInput.disabled = false;
     }
 
     function showError(message) {
@@ -342,7 +379,7 @@
       }
       if (typeof obj === 'object') {
         for (const [key, value] of Object.entries(obj)) {
-          if (typeof value === 'string' && /video/i.test(key) && /^https?:\/\//i.test(value)) {
+          if (typeof value === 'string' && /video/i.test(key) && /^(https?:\/\/|\/)/i.test(value)) {
             return value;
           }
           const found = deepFindVideo(value, depth + 1);
@@ -449,6 +486,42 @@
       } catch (error) {
         showError('生成失败：' + (error.message || '未知错误'));
       } finally {
+        finishLoading();
+      }
+    });
+
+    imageInput.addEventListener('change', async () => {
+      const file = imageInput.files && imageInput.files[0];
+      if (!file) return;
+
+      uploadBtn.classList.add('loading-state');
+      uploadText.textContent = 'AI 识别中...';
+      startLoading('AI 识别中...');
+
+      try {
+        const formData = new FormData();
+        formData.append('image', file);
+
+        const response = await fetch('/upload', {
+          method: 'POST',
+          body: formData,
+        });
+
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(payload.detail || `请求失败（HTTP ${response.status}）`);
+        }
+
+        if (payload.data && payload.data.keyword) {
+          input.value = payload.data.keyword;
+        }
+        renderResult(normalize(payload.data));
+      } catch (error) {
+        showError('识别失败：' + (error.message || '未知错误'));
+      } finally {
+        uploadBtn.classList.remove('loading-state');
+        uploadText.textContent = '📷 上传图片识图';
+        imageInput.value = '';
         finishLoading();
       }
     });

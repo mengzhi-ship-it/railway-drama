@@ -1,6 +1,7 @@
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
 from dotenv import load_dotenv
@@ -88,3 +89,85 @@ def poll_task(task_id: str, timeout_sec: int = 600):
             raise TimeoutError(f"轮询任务 {task_id} 超时（{timeout_sec} 秒）")
 
         time.sleep(2)
+
+
+def compose_video(episode_id: str) -> str:
+    """触发生成整集视频，返回合成任务的 task_id。"""
+    response = requests.post(
+        f"{API_PREFIX}/episodes/{episode_id}/finalize",
+        json={},
+        timeout=30,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    task_id = payload.get("task_id") or (payload.get("data") or {}).get("task_id")
+    if not task_id:
+        raise RuntimeError(f"视频合成任务未返回 task_id: {payload}")
+    return str(task_id)
+
+
+def get_episode_video_url(drama_id: str, episode_id: str) -> str:
+    """合成完成后，从剧集中读取最终视频地址。"""
+    response = requests.get(f"{API_PREFIX}/dramas/{drama_id}", timeout=30)
+    response.raise_for_status()
+    episodes = response.json()["data"].get("episodes") or []
+    episode = next(
+        (item for item in episodes if str(item.get("id")) == str(episode_id)),
+        None,
+    )
+    if not episode:
+        raise RuntimeError(f"漫剧 {drama_id} 中找不到剧集 {episode_id}")
+
+    video_url = episode.get("video_url") or episode.get("local_path") or ""
+    if not video_url:
+        raise RuntimeError("视频合成完成，但剧集未返回视频地址")
+    if video_url.startswith("/"):
+        video_url = f"{LMD_BASE_URL}{video_url}"
+    return video_url
+
+
+def generate_video(drama_id: str, episode_id: str, limit: int | None = None) -> list[str]:
+    """为剧集下的分镜提交视频生成任务，返回 task_id 列表；limit 可限制分镜数量。"""
+    response = requests.get(f"{API_PREFIX}/episodes/{episode_id}/storyboards", timeout=30)
+    response.raise_for_status()
+    payload = response.json()["data"]
+    storyboards = payload.get("storyboards", payload) if isinstance(payload, dict) else payload
+    if not storyboards:
+        raise RuntimeError(f"剧集 {episode_id} 没有分镜，无法生成视频")
+    if limit:
+        storyboards = storyboards[:limit]
+
+    task_ids = []
+    for storyboard in storyboards:
+        body = {
+            "drama_id": drama_id,
+            "storyboard_id": storyboard["id"],
+            "prompt": storyboard.get("video_prompt") or storyboard.get("description") or "",
+            "style": "realistic",
+            "aspect_ratio": "16:9",
+            "duration": storyboard.get("duration") or 5,
+        }
+        image_url = storyboard.get("composed_image") or storyboard.get("image_url")
+        if image_url:
+            body["image_url"] = image_url
+            body["reference_image_urls"] = [image_url]
+
+        created = requests.post(f"{API_PREFIX}/videos", json=body, timeout=60)
+        created.raise_for_status()
+        task_id = created.json().get("task_id") or (created.json().get("data") or {}).get("task_id")
+        if not task_id:
+            raise RuntimeError(f"分镜 {storyboard['id']} 未返回视频任务 ID: {created.text[:300]}")
+        task_ids.append(str(task_id))
+
+    return task_ids
+
+
+def wait_video_tasks(task_ids: list[str], timeout_sec: int = 1800) -> None:
+    """并发等待所有分镜视频任务完成。"""
+    if not task_ids:
+        return
+    workers = min(4, len(task_ids))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(poll_task, task_id, timeout_sec) for task_id in task_ids]
+        for future in futures:
+            future.result()
