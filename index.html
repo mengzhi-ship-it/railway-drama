@@ -428,7 +428,7 @@
         if (!videoEl) {
           videoEl = document.createElement('video');
           videoEl.controls = true;
-          videoEl.preload = 'metadata';
+          videoEl.setAttribute('preload', 'metadata');
           videoEl.autoplay = false;
           videoEl.playsInline = true;
           videoEl.addEventListener('canplay', () => {
