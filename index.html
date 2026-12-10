@@ -212,6 +212,16 @@
       box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
     }
 
+    .video-hint {
+      display: none;
+      margin-top: 10px;
+      text-align: center;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .video-hint.active { display: block; }
+
     .shots { display: flex; flex-direction: column; gap: 14px; }
 
     .shot {
@@ -404,6 +414,9 @@
       return [];
     }
 
+    let videoEl = null;
+    let videoHint = null;
+
     function renderResult(data) {
       const videoUrl = deepFindVideo(data);
       const shots = collectShots(data);
@@ -412,12 +425,30 @@
       resultSummary.textContent = shots.length ? `共 ${shots.length} 个分镜` : '';
 
       if (videoUrl) {
-        const video = document.createElement('video');
-        video.src = videoUrl;
-        video.controls = true;
-        video.autoplay = false;
-        video.playsInline = true;
-        resultBody.appendChild(video);
+        if (!videoEl) {
+          videoEl = document.createElement('video');
+          videoEl.controls = true;
+          videoEl.preload = 'metadata';
+          videoEl.autoplay = false;
+          videoEl.playsInline = true;
+          videoEl.addEventListener('canplay', () => {
+            if (videoHint) videoHint.classList.remove('active');
+          });
+        }
+
+        videoHint = document.createElement('div');
+        videoHint.className = 'video-hint active';
+        videoHint.textContent = '视频加载中，请稍候...';
+
+        if (videoEl.getAttribute('src') !== videoUrl) {
+          videoEl.src = videoUrl;
+          videoEl.load();
+        } else if (videoEl.readyState >= 3) {
+          videoHint.classList.remove('active');
+        }
+
+        resultBody.appendChild(videoEl);
+        resultBody.appendChild(videoHint);
       } else if (shots.length) {
         const wrap = document.createElement('div');
         wrap.className = 'shots';
